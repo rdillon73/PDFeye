@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Never commit PDF samples or scan reports: samples may be malicious or private.
+*.pdf
+/samples/
+/corpus/
+/results.json
