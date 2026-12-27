@@ -18,6 +18,9 @@ Python 3.11 or later is required.
 pip install -r requirements.txt
 ```
 
+YARA rules are run with [YARA-X](https://github.com/VirusTotal/yara-x), the official
+successor of YARA. It is only needed for the `--yara` option.
+
 ## Usage
 
 ```

@@ -38,7 +38,7 @@ Exit codes:
     2   something could not be analysed (or the command line was wrong)
     130 interrupted by the user
 
-Version: 3.0
+Version: 3.1
 """
 
 import argparse
@@ -62,14 +62,16 @@ except ImportError:
           file=sys.stderr)
     sys.exit(2)
 
-# YARA is optional: it is only needed when the user passes --yara.
+# YARA is optional: it is only needed when the user passes --yara. PDFeye uses
+# YARA-X, the official successor of YARA: unlike the older yara-python, it can be
+# installed on Windows with any recent Python version without a C compiler.
 try:
-    import yara
+    import yara_x
     YARA_AVAILABLE = True
 except ImportError:
     YARA_AVAILABLE = False
 
-VERSION = "3.0"
+VERSION = "3.1"
 
 
 # =============================================================================
@@ -83,21 +85,21 @@ VERSION = "3.0"
 SEVERITY_POINTS = {"info": 0, "low": 1, "medium": 4, "high": 10}
 
 # "Low" findings together can never add more than this. It keeps a pile of
-# harmless oddities below REVIEW_THRESHOLD, which was a major source of false
+# harmless oddities below SUSPICIOUS_THRESHOLD, which was a major source of false
 # positives in version 2.0.
 MAX_LOW_POINTS = 3
 
-REVIEW_THRESHOLD = 4   # one medium finding is enough to ask for a review
-HIGH_THRESHOLD = 10    # one high finding, or three medium ones
+SUSPICIOUS_THRESHOLD = 4   # one medium finding is enough
+HIGH_THRESHOLD = 10        # one high finding, or three medium ones
 
 # Verdicts: machine-readable name (used in JSON) -> text shown to the user.
 VERDICT_HIGH = "HIGH_RISK"
-VERDICT_REVIEW = "SUSPICIOUS"
+VERDICT_SUSPICIOUS = "SUSPICIOUS"
 VERDICT_CLEAN = "NO_OBVIOUS_THREATS"
 VERDICT_FAILED = "NOT_ANALYSED"
 VERDICT_TEXT = {
     VERDICT_HIGH: "POTENTIAL HIGH RISK!",
-    VERDICT_REVIEW: "SUSPICIOUS - MANUAL REVIEW RECOMMENDED",
+    VERDICT_SUSPICIOUS: "SUSPICIOUS",
     VERDICT_CLEAN: "NO OBVIOUS THREATS DETECTED",
     VERDICT_FAILED: "COULD NOT BE FULLY ANALYSED - DO NOT ASSUME IT IS SAFE",
 }
@@ -363,13 +365,13 @@ class PDFAnalysisResult:
         """
         if self.risk_score >= HIGH_THRESHOLD:
             return VERDICT_HIGH
-        if self.risk_score >= REVIEW_THRESHOLD:
-            return VERDICT_REVIEW
+        if self.risk_score >= SUSPICIOUS_THRESHOLD:
+            return VERDICT_SUSPICIOUS
         return VERDICT_FAILED if self.errors else VERDICT_CLEAN
 
     def has_suspicious_content(self) -> bool:
         """True when a person should look at this file."""
-        return self.verdict in (VERDICT_HIGH, VERDICT_REVIEW)
+        return self.verdict in (VERDICT_HIGH, VERDICT_SUSPICIOUS)
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert the result to a dictionary, ready to be saved as JSON."""
@@ -804,12 +806,17 @@ class YaraScanner:
                 program stops, so a wrong path cannot look like a clean scan.
         """
         if not YARA_AVAILABLE:
-            raise RuntimeError("yara-python is not installed. Run: pip install yara-python")
+            raise RuntimeError("yara-x is not installed. Run: pip install yara-x")
         if not Path(rules_file).is_file():
             raise RuntimeError(f"YARA rules file not found: {rules_file}")
         try:
-            self.rules = yara.compile(filepath=str(rules_file))
-        except yara.Error as error:
+            compiler = yara_x.Compiler()
+            # Lets a rules file 'include' others stored next to it.
+            compiler.add_include_dir(str(Path(rules_file).resolve().parent))
+            compiler.add_source(Path(rules_file).read_text(encoding="utf-8-sig"),
+                                origin=str(rules_file))
+            self.rules = compiler.build()
+        except (yara_x.CompileError, UnicodeDecodeError) as error:
             raise RuntimeError(f"Invalid YARA rules: {error}") from error
 
     def scan(self, *buffers: bytes) -> List[Dict[str, Any]]:
@@ -821,17 +828,22 @@ class YaraScanner:
         so a match deserves a look.
         """
         matches: Dict[str, Dict[str, Any]] = {}
+        scanner = yara_x.Scanner(self.rules)
+        scanner.set_timeout(60)   # seconds, against files built to be slow
         for buffer in buffers:
-            for match in self.rules.match(data=buffer, timeout=60):
-                severity = str(match.meta.get("severity", "")).lower()
-                matches.setdefault(match.rule, {
-                    "rule_name": match.rule,
+            for match in scanner.scan(buffer).matching_rules:
+                # Metadata is a list of (name, value) pairs.
+                metadata = dict(match.metadata)
+                severity = str(metadata.get("severity", "")).lower()
+                matches.setdefault(match.identifier, {
+                    "rule_name": match.identifier,
                     "severity": severity if severity in SEVERITY_POINTS else "medium",
                     "metadata": {k: v if isinstance(v, (int, str)) else str(v)
-                                 for k, v in match.meta.items()},
+                                 for k, v in metadata.items()},
                     "tags": list(match.tags),
-                    "strings": [{"identifier": s.identifier, "instances": len(s.instances)}
-                                for s in match.strings],
+                    # YARA-X lists every string of the rule: keep those found.
+                    "strings": [{"identifier": p.identifier, "instances": len(p.matches)}
+                                for p in match.patterns if p.matches],
                 })
         return list(matches.values())
 
@@ -936,7 +948,7 @@ class PDFAnalyzer:
         if self.yara_scanner:
             try:
                 result.yara_matches = self.yara_scanner.scan(*buffers)
-            except yara.Error as error:
+            except (yara_x.ScanError, yara_x.TimeoutError) as error:
                 result.errors.append(f"YARA scan failed: {printable(error)}")
         return result
 
@@ -1026,7 +1038,7 @@ def format_summary(results: List[PDFAnalysisResult]) -> str:
     """Write the totals of a batch."""
     totals = Counter(result.verdict for result in results)
     return (f"Batch complete: {len(results)} files - {totals[VERDICT_HIGH]} high risk, "
-            f"{totals[VERDICT_REVIEW]} to review, {totals[VERDICT_CLEAN]} without obvious "
+            f"{totals[VERDICT_SUSPICIOUS]} suspicious, {totals[VERDICT_CLEAN]} without obvious "
             f"threats, {totals[VERDICT_FAILED]} not fully analysed")
 
 

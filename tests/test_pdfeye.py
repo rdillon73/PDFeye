@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 import pdfeye  # noqa: E402
 
 RULES = str(ROOT / "pdf_yara_rules.yar")
-HIGH, REVIEW = pdfeye.VERDICT_HIGH, pdfeye.VERDICT_REVIEW
+HIGH, SUSPICIOUS = pdfeye.VERDICT_HIGH, pdfeye.VERDICT_SUSPICIOUS
 CLEAN, FAILED = pdfeye.VERDICT_CLEAN, pdfeye.VERDICT_FAILED
 
 
@@ -165,7 +165,7 @@ class Threats(PDFeyeTestCase):
         for compressed in (True, False):
             with self.subTest(compressed=compressed):
                 self.assertVerdict(self.opening(javascript("app.alert('x')"), compressed=compressed),
-                                   REVIEW, "javascript_automatic")
+                                   SUSPICIOUS, "javascript_automatic")
 
     def test_every_automatic_trigger(self):
         # A new action for each PDF: objects cannot be shared between files.
@@ -187,7 +187,7 @@ class Threats(PDFeyeTestCase):
 
         for change in (page_open, page_close, name_tree, chained):
             with self.subTest(change.__name__):
-                self.assertVerdict(self.analyze(change), REVIEW, "javascript_automatic")
+                self.assertVerdict(self.analyze(change), SUSPICIOUS, "javascript_automatic")
 
     def test_trigger_matters(self):
         """The same script is less serious when it needs a click."""
@@ -199,7 +199,7 @@ class Threats(PDFeyeTestCase):
             action = pdf.make_indirect(javascript("app.alert('x')"))
             action.Next = action
             pdf.Root.OpenAction = action
-        self.assertVerdict(self.analyze(change), REVIEW)
+        self.assertVerdict(self.analyze(change), SUSPICIOUS)
 
     def test_dangerous_scripts(self):
         """These are malicious even when a click is needed."""
@@ -254,7 +254,7 @@ class Threats(PDFeyeTestCase):
         program = b"MZ" + b"\0" * 76 + b"This program cannot be run in DOS mode."
         self.assertVerdict(self.attaching("photo.jpg", program), HIGH, "attachment_program")
         self.assertVerdict(self.attaching("invoice.pdf.js", b"x"), HIGH, "attachment_program")
-        self.assertVerdict(self.attaching("report.docm", b"x"), REVIEW, "attachment_macros")
+        self.assertVerdict(self.attaching("report.docm", b"x"), SUSPICIOUS, "attachment_macros")
 
     def test_disguised_keywords(self):
         path = self.build(lambda pdf: pdf.Root.__setitem__("/OpenAction", javascript("x()")),
@@ -270,7 +270,7 @@ class YaraRules(PDFeyeTestCase):
     def setUp(self):
         super().setUp()
         if not pdfeye.YARA_AVAILABLE:
-            self.skipTest("yara-python is not installed")
+            self.skipTest("yara-x is not installed")
 
     def test_each_rule_matches_its_threat(self):
         program = b"MZ" + b"\0" * 76 + b"This program cannot be run in DOS mode."
@@ -295,7 +295,13 @@ class YaraRules(PDFeyeTestCase):
         """Regression: YARA matches had no effect on the verdict."""
         rules = self.directory / "own.yar"
         rules.write_text('rule own { strings: $a = "%PDF-" condition: $a }')
-        self.assertVerdict(self.analyze(yara=str(rules)), REVIEW)
+        self.assertVerdict(self.analyze(yara=str(rules)), SUSPICIOUS)
+
+    def test_rules_can_include_other_files(self):
+        (self.directory / "other.yar").write_text('rule other { strings: $a = "%PDF-" condition: $a }')
+        main_rules = self.directory / "main.yar"
+        main_rules.write_text('include "other.yar"')
+        self.assertVerdict(self.analyze(yara=str(main_rules)), SUSPICIOUS)
 
     def test_wrong_rules_stop_the_program(self):
         """Regression: a wrong path looked like a clean scan."""
@@ -339,6 +345,12 @@ class FailedAnalyses(PDFeyeTestCase):
 class CommandLine(PDFeyeTestCase):
     """Options, reports and exit codes."""
 
+    def test_suspicious_label(self):
+        path = self.build(lambda pdf: pdf.Root.__setitem__("/OpenAction", javascript("x()")))
+        code, out, _ = self.run_program(path)
+        self.assertEqual(code, 1)
+        self.assertIn("Assessment: SUSPICIOUS\n", out)
+
     def test_batch(self):
         """Regression: batch mode crashed, and scores added up across files."""
         def bad(pdf):
@@ -348,7 +360,7 @@ class CommandLine(PDFeyeTestCase):
             self.build(name=f"{i}.PDF")     # upper case must be found too
         code, out, _ = self.run_program(self.directory, "--batch")
         self.assertEqual(code, 1)
-        self.assertIn("4 files - 1 high risk, 0 to review, 3 without", out)
+        self.assertIn("4 files - 1 high risk, 0 suspicious, 3 without", out)
 
     def test_recursive(self):
         (self.directory / "sub").mkdir()

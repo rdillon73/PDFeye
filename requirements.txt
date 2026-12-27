@@ -1,4 +1,4 @@
 # PDF parser (required). 10.19 is the version PDFeye was tested with.
 pikepdf>=10.19
 # Only needed for the --yara option.
-yara-python>=4.3
+yara-x>=1.25

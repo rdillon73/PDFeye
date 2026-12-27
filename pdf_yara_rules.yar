@@ -16,7 +16,7 @@
         chance in almost any compressed file.
 
     The 'severity' of a rule decides how many points PDFeye adds:
-      low = 1 (unusual), medium = 4 (review), high = 10 (likely malicious)
+      low = 1 (unusual), medium = 4 (suspicious), high = 10 (likely malicious)
 
     A match is a reason to investigate, not a proof.
 */
