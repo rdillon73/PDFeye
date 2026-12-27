@@ -12,7 +12,7 @@ links, forms and compression, never raise an alert by themselves.
 
 There are three ways to use it. They share the same engine and give the same results.
 
-- **[Windows program](#windows-program)**: nothing to install.
+- **[Windows program](#windows-program)**: released as a portable exe. Nothing to install.
 - **[Graphical interface with Python](#graphical-interface-with-python)**: the same
   windows, on Windows and Linux.
 - **[Command line](#command-line)**: for scripts and automation, on Windows and Linux.
@@ -24,7 +24,7 @@ There are three ways to use it. They share the same engine and give the same res
 2. Extract the whole zip.
 3. Start `PDFeye.exe`. Keep it together with the `_internal` folder.
 
-The program is not digitally signed, so Windows may show a warning the first time.
+The program is not digitally signed, so Windows may show a warning the first time it is run.
 The release notes give the SHA-256 checksum of the zip.
 
 ## Graphical interface with Python
