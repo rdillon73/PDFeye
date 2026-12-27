@@ -2,14 +2,14 @@
 #
 #  - When the program changes: the result can be downloaded from the run, under
 #    "Artifacts", to try it before a release.
-#  - When a tag such as v3.3 is pushed: the zip is also attached to a DRAFT
-#    release, which stays private until someone publishes it.
+#  - When started by hand on main (Actions > Windows build > Run workflow): the zip
+#    is also attached to a DRAFT release, which stays private until someone
+#    publishes it. Publishing also creates the version tag.
 name: Windows build
 
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
     paths: ["gui/**", "packaging/**", "tests/**", "*.py", "*.yar", "requirements*.txt",
             ".github/workflows/windows.yml"]
   workflow_dispatch:
@@ -58,23 +58,26 @@ jobs:
           path: self-test
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write   # only this job can create a release
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6
         with:
           name: PDFeye-windows
       - name: Create the draft release
         run: |
-          # The tag and the version of the program must agree.
-          test -f "PDFeye-${TAG#v}-windows.zip"
+          # The version comes from the name of the zip: PDFeye-3.3-windows.zip
+          version=$(ls PDFeye-*-windows.zip | sed 's/^PDFeye-//; s/-windows.zip$//')
+          if gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -qxF "v$version"; then
+            echo "::error::Release v$version already exists. Delete the draft, or change VERSION in pdfeye.py."
+            exit 1
+          fi
           {
             echo "Windows: download the zip, extract it and start PDFeye.exe. Python is not needed."
             echo
@@ -84,4 +87,5 @@ jobs:
             echo
             echo "SHA-256: \`$(sha256sum *.zip | cut -d' ' -f1)\`"
           } > notes.md
-          gh release create "$TAG" *.zip --draft --title "PDFeye ${TAG#v}" --notes-file notes.md
+          gh release create "v$version" *.zip --draft --target "$GITHUB_SHA" \
+            --title "PDFeye $version" --notes-file notes.md

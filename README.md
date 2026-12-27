@@ -135,8 +135,9 @@ change is tested and built on Windows; the result is in the *Actions* tab, under
 *Artifacts*. To publish a version:
 
 1. Set the version in `pdfeye.py` (`VERSION`, and the text at the top).
-2. Push a tag with the same number, for example `v3.3`.
-3. GitHub creates a draft release with the zip. Check it and press *Publish*.
+2. On GitHub, open *Actions > Windows build*, press *Run workflow* and choose `main`.
+3. When it ends, a draft with the zip is in the *Releases* page. Check it and press
+   *Publish release*, which also creates the version tag.
 
 To build it on your own Windows PC: `pip install -r requirements-gui.txt pyinstaller`,
 then `python packaging/windows/build.py`.
