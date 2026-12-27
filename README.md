@@ -10,15 +10,26 @@ It decodes the PDF with a real parser, so it sees content hidden in compressed
 objects and is not confused by random binary data. Normal features, such as
 links, forms and compression, never raise an alert by themselves.
 
-There are two ways to use it:
+There are three ways to use it. They share the same engine and give the same results.
 
-- **[Graphical interface](#graphical-interface)**: drop files on a window and read the results.
-- **[Command line](#command-line)**: for scripts and automation.
+- **[Windows program](#windows-program)**: nothing to install.
+- **[Graphical interface with Python](#graphical-interface-with-python)**: the same
+  windows, on Windows and Linux.
+- **[Command line](#command-line)**: for scripts and automation, on Windows and Linux.
 
-Both work on Windows and Linux, use the same engine and give the same results.
+## Windows program
+
+1. Download `PDFeye-<version>-windows.zip` from the
+   [Releases page](https://github.com/rdillon73/PDFeye/releases).
+2. Extract the whole zip.
+3. Start `PDFeye.exe`. Keep it together with the `_internal` folder.
+
+The program is not digitally signed, so Windows may show a warning the first time.
+The release notes give the SHA-256 checksum of the zip.
+
+## Graphical interface with Python
+
 Python 3.11 or later is required.
-
-## Graphical interface
 
 ```
 pip install -r requirements-gui.txt
@@ -30,16 +41,19 @@ Ubuntu: `sudo apt install libxcb-cursor0`.
 
 Drop PDF files or folders anywhere on the window. The most serious files are
 listed first; select one to see what was found and why. *Save report* creates a
-web page, a text file or a JSON file.
+web page, a text file or a JSON file. *View > Theme* switches between light and dark.
+
+*Edit rules* opens the YARA editor, which checks the rules while you type. The rules
+supplied with PDFeye cannot be changed, but *Edit a copy* makes them a new file. *Use
+for analysis* applies the rules to the files in the list.
 
 PDFs are analysed in a separate process, so a file built to crash or block PDF
 software cannot take the window down with it. They are never opened in a PDF
 viewer, and nothing is sent over the internet.
 
-A ready-made Windows program, which does not need Python, is planned. It will be
-published in the Releases page and not stored in this repository.
-
 ## Command line
+
+Python 3.11 or later is required.
 
 ```
 pip install -r requirements.txt
@@ -113,3 +127,16 @@ python tools/benchmark.py --benign ./normal_pdfs --malicious ./samples --yara pd
 ```
 
 Never add malicious samples to the repository.
+
+### Windows releases
+
+The Windows program is built by GitHub and never stored in the repository. Every
+change is tested and built on Windows; the result is in the *Actions* tab, under
+*Artifacts*. To publish a version:
+
+1. Set the version in `pdfeye.py` (`VERSION`, and the text at the top).
+2. Push a tag with the same number, for example `v3.3`.
+3. GitHub creates a draft release with the zip. Check it and press *Publish*.
+
+To build it on your own Windows PC: `pip install -r requirements-gui.txt pyinstaller`,
+then `python packaging/windows/build.py`.

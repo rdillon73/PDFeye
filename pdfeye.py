@@ -38,7 +38,7 @@ Exit codes:
     2   something could not be analysed (or the command line was wrong)
     130 interrupted by the user
 
-Version: 3.2
+Version: 3.3
 """
 
 import argparse
@@ -71,7 +71,7 @@ try:
 except ImportError:
     YARA_AVAILABLE = False
 
-VERSION = "3.2"
+VERSION = "3.3"
 
 
 # =============================================================================

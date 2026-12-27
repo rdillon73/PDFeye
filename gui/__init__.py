@@ -12,5 +12,8 @@ know that this package exists. The command line works without it.
     report.py            HTML shown in the details pane and in saved reports
     analyser.py          background thread that feeds the analysis process
     analysis_process.py  separate process where the PDFs are actually read
+    editor.py            window to read and write YARA rules
+    rules.py             checks and saves the rules of the editor
+    themes.py            light and dark theme
     icons.py             verdict symbols and application icon
 """

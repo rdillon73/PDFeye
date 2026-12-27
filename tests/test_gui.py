@@ -21,11 +21,12 @@ import pdfeye  # noqa: E402
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # no window is shown
 try:
-    from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl
+    from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl, qInstallMessageHandler
     from PySide6.QtGui import QDropEvent
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QMessageBox
-    from gui import analyser, file_list, report
-    from gui.window import MainWindow
+    from gui import analyser, file_list, report, rules, themes
+    from gui.window import SUPPLIED_RULES, MainWindow
 except ImportError as error:
     raise unittest.SkipTest(f"PySide6 is not usable: {error}")
 
@@ -53,6 +54,9 @@ class GuiTestCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # The invisible screen used here complains about harmless things.
+        qInstallMessageHandler(lambda _type, _context, message: None if message.startswith(
+            "This plugin does not support") else print(message, file=sys.stderr))
         cls.application = QApplication.instance() or QApplication([])
 
     def setUp(self):
@@ -242,6 +246,143 @@ class Commands(GuiTestCase):
         message.assert_called_once()
         self.assertEqual(self.window.rules, before)
         self.assertEqual(self.window.rules_box.currentIndex(), 0)
+
+    def test_theme_is_applied_and_remembered(self):
+        self.addCleanup(themes.apply_theme, "system")
+        brightness = []
+        for name in ("dark", "light"):
+            self.window.change_theme(name)
+            self.application.processEvents()
+            brightness.append(self.window.palette().base().color().lightness())
+            self.assertEqual(self.window.settings.value("theme"), name)
+        self.assertLess(brightness[0], 128)
+        self.assertGreater(brightness[1], 128)
+
+
+@unittest.skipUnless(pdfeye.YARA_AVAILABLE, "yara-x is not installed")
+class RulesEditor(GuiTestCase):
+    """The YARA rules editor."""
+
+    GOOD = 'rule own { strings: $a = "%PDF-" condition: $a }\n'
+
+    def setUp(self):
+        super().setUp()
+        self.window.edit_rules()
+        self.editor = self.window.rules_window
+        # Never leave a question open at the end of a test.
+        self.addCleanup(lambda: self.editor.editor.document().setModified(False))
+
+    def write(self, text):
+        """Type text in place of the current one."""
+        self.editor.editor.selectAll()
+        self.editor.editor.insertPlainText(text)
+
+    def save_as(self, name):
+        """Save with a new name, answering the dialog. Returns the path."""
+        path = self.directory / name
+        with mock.patch("gui.editor.QFileDialog.getSaveFileName", return_value=(str(path), "")):
+            self.editor.save_as()
+        return path
+
+    def test_supplied_rules_cannot_be_changed(self):
+        before = SUPPLIED_RULES.read_bytes()
+        self.assertTrue(self.editor.editor.isReadOnly())
+        self.assertFalse(self.editor.save_action.isEnabled())
+        with mock.patch("gui.editor.QFileDialog.getSaveFileName",
+                        return_value=(str(SUPPLIED_RULES), "")), \
+                mock.patch.object(QMessageBox, "warning") as warning:
+            self.assertFalse(self.editor.save_as())
+        warning.assert_called_once()
+        self.editor.edit_copy()
+        self.assertFalse(self.editor.editor.isReadOnly())
+        self.write(self.GOOD)
+        self.assertEqual(self.save_as("copy.yar").read_text(), self.GOOD)
+        self.assertEqual(SUPPLIED_RULES.read_bytes(), before)
+
+    def test_new_file_starts_with_a_valid_rule(self):
+        self.editor.new()
+        self.assertEqual(self.editor.check_label.text(), "1 rule, no errors")
+
+    def test_errors_are_shown_where_they_are(self):
+        self.editor.new()
+        # The accented letter checks the conversion of positions.
+        text = '// caff\u00e8 \U0001f600\nrule a { strings: $a = "xyz" condition: $wrong }'
+        self.write(text)
+        self.wait(lambda: self.editor.check_label.text() == "1 error")   # checked while typing
+        problem = next(p for p in self.editor.editor.problems if "$wrong" in p.message)
+        self.assertEqual(problem.line, 2)
+        self.editor.go_to_problem(self.editor.problem_list.item(
+            self.editor.editor.problems.index(problem)))
+        cursor = self.editor.editor.textCursor()
+        self.assertEqual(cursor.block().text()[cursor.positionInBlock():][:6], "$wrong")
+        self.assertFalse(self.editor.use_action.isEnabled())
+
+    def test_save_keeps_the_content_exactly(self):
+        path = self.directory / "windows.yar"
+        content = "// caff\u00e8 with\u00a0special space\r\nrule a { condition: true }\r\n".encode()
+        path.write_bytes(content)
+        self.assertTrue(self.editor.show_file(path))
+        self.editor.save()
+        self.assertEqual(path.read_bytes(), content)
+        self.assertEqual([p.name for p in self.directory.glob("*.tmp")], [])
+
+    def test_unreadable_file_is_refused(self):
+        path = self.directory / "binary.yar"
+        path.write_bytes(b"\xff\xfe\x00\x80")
+        with mock.patch.object(QMessageBox, "warning") as warning:
+            self.assertFalse(self.editor.show_file(path))
+        warning.assert_called_once()
+        self.assertTrue(self.editor.is_supplied)   # what was open stays open
+
+    def test_unsaved_changes_are_not_lost(self):
+        button = QMessageBox.StandardButton
+        self.editor.new()
+        self.write(self.GOOD)
+        with mock.patch.object(QMessageBox, "question", return_value=button.Cancel):
+            self.assertFalse(self.editor.close())
+            self.assertFalse(self.window.close())   # neither closes the program
+        path = self.directory / "saved.yar"
+        with mock.patch.object(QMessageBox, "question", return_value=button.Save), \
+                mock.patch("gui.editor.QFileDialog.getSaveFileName",
+                           return_value=(str(path), "")):
+            self.assertTrue(self.editor.close())
+        self.assertEqual(path.read_text(), self.GOOD)
+
+    def test_use_for_analysis(self):
+        """Edited rules are used at once, also when the same file changes again."""
+        self.analyse(self.pdf("a.pdf"))
+        self.editor.new()
+        self.write(self.GOOD)
+        path = self.save_as("own.yar")
+        for text, expected in ((self.GOOD, "Suspicious"),
+                               (self.GOOD.replace("%PDF-", "absent"), "No obvious threats")):
+            self.write(text)
+            with mock.patch.object(QMessageBox, "question",
+                                   return_value=QMessageBox.StandardButton.Yes):
+                self.editor.use()
+            self.wait(lambda: not self.window.is_busy)
+            self.assertEqual(self.window.rules, str(path))
+            self.assertEqual(self.table(), [("a.pdf", expected)])
+
+    def test_included_files_are_found(self):
+        (self.directory / "other.yar").write_text("rule b { condition: broken }")
+        problems, _ = rules.check('include "other.yar"', self.directory)
+        self.assertIn("other.yar, line 1", problems[0].message)
+        self.assertEqual(problems[0].line, 0)
+        (self.directory / "other.yar").write_text("rule b { condition: true }")
+        self.assertEqual(rules.check('include "other.yar"', self.directory)[1], 1)
+
+    def test_find(self):
+        self.editor.find_box.setText("PDF_Office_Macros")
+        self.editor.find_next()
+        self.assertEqual(self.editor.editor.textCursor().selectedText(), "PDF_Office_Macros")
+
+    def test_typing_helps_with_indentation(self):
+        self.editor.new()
+        self.write("rule a {")
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Tab):
+            QTest.keyClick(self.editor.editor, key)
+        self.assertEqual(self.editor.editor.text(), "rule a {\n        ")
 
 
 if __name__ == "__main__":

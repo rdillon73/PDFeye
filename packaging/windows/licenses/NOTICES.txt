@@ -1,0 +1,39 @@
+PDFeye for Windows - third-party software
+=========================================
+
+PDFeye itself is (c) 2026 Roberto Dillon, licensed under CC BY-NC 4.0 (LICENSE.txt).
+That licence covers PDFeye only. The Windows package also contains the software
+below, each under its own licence, which PDFeye's licence does not restrict.
+
+Qt and PySide6 (graphical interface)
+    (c) The Qt Company Ltd. and contributors
+    Licence: GNU LGPL version 3 (LGPL-3.0.txt, which refers to GPL-3.0.txt)
+    Source:  https://code.qt.io  and  https://pypi.org/project/PySide6-Essentials/
+    PDFeye uses the unmodified libraries. They are separate files in the
+    _internal\PySide6 folder and can be replaced with other compatible versions.
+
+pikepdf (PDF parser)
+    Licence: Mozilla Public License 2.0
+    Source:  https://github.com/pikepdf/pikepdf
+
+qpdf (included in pikepdf)
+    Licence: Apache License 2.0
+    Source:  https://github.com/qpdf/qpdf
+
+YARA-X (rules)
+    (c) VirusTotal
+    Licence: BSD 3-Clause
+    Source:  https://github.com/VirusTotal/yara-x
+
+Python
+    (c) Python Software Foundation
+    Licence: PSF License
+    Source:  https://www.python.org
+
+PyInstaller (starts the program)
+    Licence: GNU GPL version 2 or later, with an exception that allows its use in
+    programs under any licence
+    Source:  https://github.com/pyinstaller/pyinstaller
+
+The licence files supplied by these and other included packages are in the folders
+next to this file.

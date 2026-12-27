@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QUrl
-from PySide6.QtGui import (QAction, QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPainter,
+from PySide6.QtGui import (QAction, QActionGroup, QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPainter,
                            QPalette, QPen, QTextOption)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QHBoxLayout,
                                QHeaderView, QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar,
@@ -19,8 +19,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFile
                                QToolBar, QTreeView, QVBoxLayout, QWidget)
 
 import pdfeye
-from gui import file_list, icons, report
+from gui import file_list, icons, report, themes
 from gui.analyser import Analyser
+from gui.editor import RulesWindow
 
 # The rules supplied with PDFeye, next to pdfeye.py.
 SUPPLIED_RULES = Path(pdfeye.__file__).resolve().parent / "pdf_yara_rules.yar"
@@ -81,6 +82,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("PDFeye")
         self.setAcceptDrops(True)
         self.settings = QSettings("PDFeye", "PDFeye")
+        themes.apply_theme(self.settings.value("theme", "system"))
+        self.rules_window: Optional[RulesWindow] = None   # created when first needed
         self.pending_jobs = 0   # submissions not finished yet
         self.total_files = 0    # progress of the current run
         self.finished_files = 0
@@ -143,6 +146,10 @@ class MainWindow(QMainWindow):
         self.remove_action = self.new_action("Remove from list", self.remove_selected, "Del")
         self.clear_action = self.new_action("Clear list", self.clear)
         self.show_folder_action = self.new_action("Open containing folder", self.show_folder)
+        self.edit_rules_action = self.new_action(
+            "Edit rules\u2026", self.edit_rules, "Ctrl+E",
+            tip="Read, change or create YARA rules (Ctrl+E)")
+        self.edit_rules_action.setEnabled(pdfeye.YARA_AVAILABLE)
         self.about_action = self.new_action("About PDFeye", self.show_about)
 
     def create_content(self) -> None:
@@ -200,6 +207,17 @@ class MainWindow(QMainWindow):
         menu.addActions([self.analyse_again_action, self.stop_action])
         menu.addSeparator()
         menu.addActions([self.show_folder_action, self.remove_action, self.clear_action])
+        menu.addSeparator()
+        menu.addAction(self.edit_rules_action)
+        menu = self.menuBar().addMenu("&View").addMenu("Theme")
+        group = QActionGroup(self)   # only one can be chosen
+        current = self.settings.value("theme", "system")
+        for name, (text, _) in themes.THEMES.items():
+            action = group.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(name == current)
+            action.triggered.connect(lambda _, name=name: self.change_theme(name))
+            menu.addAction(action)
         self.menuBar().addMenu("&Help").addAction(self.about_action)
 
     def create_toolbar(self) -> None:
@@ -234,6 +252,7 @@ class MainWindow(QMainWindow):
         label.setBuddy(self.rules_box)
         toolbar.addWidget(label)
         toolbar.addWidget(self.rules_box)
+        toolbar.addAction(self.edit_rules_action)
         self.addToolBar(toolbar)
 
     def create_status_bar(self) -> None:
@@ -400,12 +419,55 @@ class MainWindow(QMainWindow):
             self.settings.setValue("folder", folder)
             self.analyse([str(Path(folder))])
 
+    def change_theme(self, name: str) -> None:
+        """Change the theme and remember it."""
+        self.settings.setValue("theme", name)
+        themes.apply_theme(name)
+
+    def edit_rules(self) -> None:
+        """Open the editor with the rules in use, or bring it to the front."""
+        if self.rules_window is None:
+            self.rules_window = RulesWindow(SUPPLIED_RULES, self.settings)
+            self.rules_window.use_requested.connect(self.use_rules)
+            self.rules_window.saved.connect(self.on_rules_saved)
+        if not self.rules_window.isVisible():
+            # If the file in use has disappeared, the supplied rules are shown.
+            if not self.rules_window.show_file(Path(self.rules or SUPPLIED_RULES)):
+                self.rules_window.show_file(SUPPLIED_RULES)
+        self.rules_window.show()
+        self.rules_window.raise_()
+        self.rules_window.activateWindow()
+
+    def on_rules_saved(self, path: str) -> None:
+        """The editor saved a file. Warn if older results used the old version."""
+        if path == self.rules and self.model.entries:
+            self.statusBar().showMessage(
+                "The rules changed. The results in the list were made with the old ones.", 8000)
+
+    def use_rules(self, path: str) -> None:
+        """Use the rules of the editor, even if they were already in use."""
+        index = self.rules_box.findData(path)
+        if index == -1:
+            index = self.add_rules(path)
+        self.rules_index = -1   # the content may have changed: always ask
+        self.choose_rules(index)
+        self.raise_()
+        self.activateWindow()
+
+    def add_rules(self, path: str) -> int:
+        """Add a file to the list of rules. Returns its position."""
+        index = self.rules_box.count() - 1   # just before "Choose a file"
+        self.rules_box.insertItem(index, pdfeye.printable(Path(path).name), path)
+        self.rules_box.setItemData(index, path, Qt.ItemDataRole.ToolTipRole)
+        return index
+
     def choose_rules(self, index: int) -> None:
         """Change the YARA rules, after checking that they can be used."""
         if self.rules_box.itemText(index) == "Choose a file\u2026":
-            path, _ = QFileDialog.getOpenFileName(
+            name, _ = QFileDialog.getOpenFileName(
                 self, "Choose YARA rules", self.last_folder(),
                 "YARA rules (*.yar *.yara);;All files (*)")
+            path = str(Path(name)) if name else ""
             error = ""
             if path:
                 try:
@@ -424,9 +486,7 @@ class MainWindow(QMainWindow):
             # Reuse the entry if the same file was chosen before.
             index = self.rules_box.findData(path)
             if index == -1:
-                index = self.rules_box.count() - 1   # just before "Choose a file"
-                self.rules_box.insertItem(index, Path(path).name, path)
-                self.rules_box.setItemData(index, path, Qt.ItemDataRole.ToolTipRole)
+                index = self.add_rules(path)
         self.rules_box.setCurrentIndex(index)
         if index == self.rules_index:
             return
@@ -551,6 +611,10 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         """Remember the layout and end the analysis process."""
+        # The editor may contain unsaved rules, and the user may cancel.
+        if self.rules_window is not None and not self.rules_window.close():
+            event.ignore()
+            return
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("splitter", self.splitter.saveState())
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
