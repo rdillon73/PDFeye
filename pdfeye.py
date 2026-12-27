@@ -38,7 +38,7 @@ Exit codes:
     2   something could not be analysed (or the command line was wrong)
     130 interrupted by the user
 
-Version: 3.1
+Version: 3.2
 """
 
 import argparse
@@ -71,7 +71,7 @@ try:
 except ImportError:
     YARA_AVAILABLE = False
 
-VERSION = "3.1"
+VERSION = "3.2"
 
 
 # =============================================================================
@@ -203,10 +203,12 @@ def printable(text: Any, limit: int = 160) -> str:
     Make text taken from a PDF safe to print, and shorten it.
 
     An attacker controls this text. Control characters could rewrite the
-    terminal and hide a finding, so anything unprintable becomes a dot.
+    terminal and hide a finding, so anything unprintable becomes a dot. Line
+    breaks and tabs become spaces, which keeps scripts readable.
     """
-    text = "".join(c if c.isprintable() else "." for c in str(text)[:limit * 4])
-    text = re.sub(r"[ .]{4,}", " ... ", text).strip()
+    text = "".join(c if c.isprintable() else " " if c.isspace() else "."
+                   for c in str(text)[:limit * 4])
+    text = re.sub(r"\.{4,}", " ... ", re.sub(r"\s+", " ", text)).strip()
     return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
@@ -971,8 +973,7 @@ class PDFAnalyzer:
                              lambda code: bytes([int(code.group(1), 16)]), match.group(1))
             if decoded.decode("latin-1") in SENSITIVE_NAMES:
                 result.add("escaped_name", "high", "Disguised PDF keyword",
-                           f"/{decoded.decode('latin-1')} is written in a way that only serves "
-                           "to avoid detection.", match.group().decode("latin-1"))
+                           "Written with codes that only serve to avoid detection.", match.group().decode("latin-1"))
 
     def analyze_directory(self, directory_path: str,
                           recursive: bool = False) -> Iterator[PDFAnalysisResult]:

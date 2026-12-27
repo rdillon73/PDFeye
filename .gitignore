@@ -3,6 +3,11 @@ __pycache__/
 .venv/
 venv/
 
+# Windows builds are published as releases, never stored in the repository.
+build/
+dist/
+*.exe
+
 # Never commit PDF samples or scan reports: samples may be malicious or private.
 *.pdf
 /samples/

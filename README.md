@@ -10,9 +10,36 @@ It decodes the PDF with a real parser, so it sees content hidden in compressed
 objects and is not confused by random binary data. Normal features, such as
 links, forms and compression, never raise an alert by themselves.
 
-## Installation
+There are two ways to use it:
 
+- **[Graphical interface](#graphical-interface)**: drop files on a window and read the results.
+- **[Command line](#command-line)**: for scripts and automation.
+
+Both work on Windows and Linux, use the same engine and give the same results.
 Python 3.11 or later is required.
+
+## Graphical interface
+
+```
+pip install -r requirements-gui.txt
+python -m gui
+```
+
+On some Linux distributions the window also needs a system library. On Debian and
+Ubuntu: `sudo apt install libxcb-cursor0`.
+
+Drop PDF files or folders anywhere on the window. The most serious files are
+listed first; select one to see what was found and why. *Save report* creates a
+web page, a text file or a JSON file.
+
+PDFs are analysed in a separate process, so a file built to crash or block PDF
+software cannot take the window down with it. They are never opened in a PDF
+viewer, and nothing is sent over the internet.
+
+A ready-made Windows program, which does not need Python, is planned. It will be
+published in the Releases page and not stored in this repository.
+
+## Command line
 
 ```
 pip install -r requirements.txt
@@ -20,8 +47,6 @@ pip install -r requirements.txt
 
 YARA rules are run with [YARA-X](https://github.com/VirusTotal/yara-x), the official
 successor of YARA. It is only needed for the `--yara` option.
-
-## Usage
 
 ```
 # One file
@@ -76,6 +101,9 @@ suspicious, and 2 when something could not be analysed.
 ```
 python -m unittest discover tests
 ```
+
+`pdfeye.py` contains the engine and the command line, and never depends on the
+`gui` directory. The tests of the interface are skipped if PySide6 is not installed.
 
 `tools/benchmark.py` measures false positives on ordinary documents and missed
 threats on malicious samples. Run it before and after changing a check or a rule:
